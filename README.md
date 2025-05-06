@@ -1,4 +1,5 @@
-# Erdos-Graph-Game
+# edge-colouring-games
+
 This repository contains a solver for a graph-colouring game designed by Erdös which is created for the article "On edge-colouring-games by Erdös, and Bensail and Mc Inerney".
 
 The latest version of this program can be obtained from <https://github.com/Computational-Graph-Theory-Group-Kulak/Erdos-Graph-Game>.
