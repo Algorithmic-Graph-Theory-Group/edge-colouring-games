@@ -98,7 +98,7 @@ Plays the game using our generator on K_5 with an empty start graph, 1 thread fo
 
 ### Verification
 
-The generators can be verified on cliques against eachother with the Compare-Generator.sh file include which compare the output of the two generators with eachother. By running `bash Compare-Generators.sh n` with n the order of the clique on which the game is played the script will return how many non-isomorphic final configurations both implementations generated. Comparing the actual graphs is more difficult as the bitset encoding contains more data (to allow for forbidden edges).
+The generators can be verified on cliques against each other with the Compare-Generator.sh file include which compare the output of the two generators with each other. By running `bash Compare-Generators.sh n` with n the order of the clique on which the game is played the script will return how many non-isomorphic final configurations both implementations generated. Comparing the actual graphs is more difficult as the bitset encoding contains more data (to allow for forbidden edges).
 
 Manually the reader can verify the sizes of the middle layers in both implementations. For comparison the generation of K_4 should return 1-1-2-(3). The last layer size is not printed to gen_error, but to the solver directly. It is also of note that the generator only adds red edges, thus these numbers are not identical to the number of non-isomorphic graphs in the game, where red, blue and uncoloured edges exist. The solver layer sizes should be 3-4-6-4-2-1. These are the number of non-isomorphic graphs after each step of playing the game in reverse.
 
