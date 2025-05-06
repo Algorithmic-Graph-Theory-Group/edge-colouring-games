@@ -2,7 +2,7 @@
 
 This repository contains a solver for a graph-colouring game designed by Erdös which is created for the article "On edge-colouring-games by Erdös, and Bensail and Mc Inerney".
 
-The latest version of this program can be obtained from <https://github.com/Computational-Graph-Theory-Group-Kulak/Erdos-Graph-Game>.
+The latest version of this program can be obtained from <https://github.com/Algorithmic-Graph-Theory-Group/edge-colouring-games>.
 
 This program can be used to find the result of an optimal game on a clique or Colex-graph of a specified order. It makes use of datastructures and methods from [`nauty`](https://pallini.di.uniroma1.it/) and [`K2-Hamiltonian Graphs`](https://github.com/JarneRenders/K2-Hamiltonian-Graphs).
 
