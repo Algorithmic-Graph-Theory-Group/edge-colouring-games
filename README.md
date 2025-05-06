@@ -10,7 +10,7 @@ This program can be used to find the result of an optimal game on a clique or Co
 
 This requires a working shell and `make`.
 
-- Download, extract and configure [`nauty`](https://pallini.di.uniroma1.it/).
+- Download, extract and configure [`nauty`](https://pallini.di.uniroma1.it/) in a folder nauty2_8_6.
 - Configure and compile the nauty libraries for multithreading using: `./configure --enable-tls` and `make`.
 - Compile using: 
 	* `make all-64bit` to create a binary for the 64 bit version
