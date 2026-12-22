@@ -36,7 +36,7 @@ struct mygraph
     bitset edgelist;
     bitset possible_edges;
     int last_edge;
-
+    bitset canonical_base;
 };
 
 /**
@@ -58,15 +58,18 @@ int readGraph(const char *graphString, bitset *edgelist)
 /**
  * a function to transform an edge coloured graph into a vertex coloured simple graph
  */
-void generate_expanded_graph(graph *g, int n, int m, int *lab, int*ptn, int vertices, bitset expanded_edgelist){
+void generate_expanded_graph(graph *g, int n, int m, int *lab, int*ptn, int vertices, bitset expanded_edgelist, bitset start_edges){
     EMPTYGRAPH(g, m, n);//
+    int free_pos = vertices;
+    int start_pos = vertices+(vertices*(vertices-1)/2)-size(start_edges); //base edges are placed last in the edge class
     int edge = 0; // variable to reduce the amount of times the edge-index is computed
     for(int i=0;  i < vertices; i++){ // for every vertex in the graph
             lab[i] = i; //the label of the vertex in the expanded is the label of the vertex in the original graph
             ptn[i] = 1; //all vertices are in the same colour class
         for(int j = 0; j < i; j++){
-            lab[vertices+edge] = vertices+edge; // the vertex representing an edge has label #vertices+edge label
-            ptn[vertices+edge] = 1; // all edges are in the same colour group
+           int pos = contains(start_edges,edge) ? start_pos++ : free_pos++;
+            lab[pos] = vertices+edge; // the vertex representing an edge has label #vertices+edge label
+            ptn[pos] = 1;
             ADDONEEDGE(g, i, vertices+edge, m); //the vertex representing the vertex incident to the edge 
                                                 //and the vertex representing the edge are connected
             ADDONEEDGE(g, j, vertices+edge, m); // similar for the other incident vertex
@@ -104,6 +107,9 @@ void generate_expanded_graph(graph *g, int n, int m, int *lab, int*ptn, int vert
     ptn[vertices+(vertices*(vertices-1)/2)+3] = 0;
     ptn[vertices+(vertices*(vertices-1)/2)-1] = 0;
     ptn[vertices-1] = 0;
+     if(size(start_edges) > 0 && size(start_edges) < vertices*(vertices-1)/2) {
+        ptn[vertices+(vertices*(vertices-1)/2)-size(start_edges)-1] = 0; //close the non-base edge class
+     }
 }
 
 void compute_possible_edges(struct mygraph *graph_to_label,int* orbits){
@@ -129,7 +135,7 @@ void compute_possible_edges(struct mygraph *graph_to_label,int* orbits){
  * During this process the graph datatype is also updated with the list of edge-orbits.
  * For each orbit the edge with the lowest index is stored that is higher than the index of the edge that was last added to the graph.
  */
-void determine_canonical_labelling(struct mygraph* graph_to_label)
+void determine_canonical_labelling(struct mygraph* graph_to_label, bitset start_edges)
 {
     int vertices= graph_to_label->numberOfVertices; //an intermediary variable to store the number of vertices
     int* mapping = malloc(sizeof(int)*vertices); //a variable to hold the new label for each original vertex
@@ -148,7 +154,7 @@ void determine_canonical_labelling(struct mygraph* graph_to_label)
     statsblk stats;// nauty setup
     
     //generate the expanded graph
-    generate_expanded_graph(g,n,m,lab,ptn,vertices,graph_to_label->edgelist);
+    generate_expanded_graph(g,n,m,lab,ptn,vertices,graph_to_label->edgelist,start_edges);
     
     // letting nauty compute the canonical labelling
     densenauty(g, lab, ptn, orbits, &options, &stats, m, n, cg);
@@ -161,6 +167,7 @@ void determine_canonical_labelling(struct mygraph* graph_to_label)
 
     //variable containg the bitset of the canonically labeled graph
     bitset encoded_canonical = EMPTY;
+    bitset canonical_base = EMPTY;
 
     int edge = 0;//for each edge in order (using colexicographical order)
     for (int i = 0; i < vertices; i++){
@@ -175,6 +182,9 @@ void determine_canonical_labelling(struct mygraph* graph_to_label)
             if(graph_to_label->edgelist & (singleton (1+2*edge))){
                 add(encoded_canonical,2*mapped_edge+1);
             }
+            if(contains(start_edges,edge)){
+                add(canonical_base,mapped_edge);
+            }
             
             edge++;
         }
@@ -187,7 +197,8 @@ void determine_canonical_labelling(struct mygraph* graph_to_label)
    
     //setting the edgelist to the canonically labeled edgelist
     graph_to_label->edgelist= encoded_canonical;
-    
+    graph_to_label->canonical_base = canonical_base;
+
     /**
      * freeing temporary variables
      */
@@ -205,7 +216,7 @@ void determine_canonical_labelling(struct mygraph* graph_to_label)
  * the edge in the orbit is always selected as the edge with the smallest (lexicographical) index 
  * larger than the last edge added to the graph.
  */
-struct mygraph* generate_final_configuration(struct mygraph* start_graph, int number_to_colour, int* nb_of_graphs)
+struct mygraph* generate_final_configuration(struct mygraph* start_graph, int number_to_colour, int* nb_of_graphs, bitset start_edges)
 {
 
     //initialize a variable to store generated graphs
@@ -221,7 +232,7 @@ struct mygraph* generate_final_configuration(struct mygraph* start_graph, int nu
 
     //determine the canonical labelling of the start-graph and more importantly:
     //determine the list of possible edges to colour
-    determine_canonical_labelling(start_graph);
+    determine_canonical_labelling(start_graph,start_edges);
 
     //the size of this list of edges to colour is the number of empty edges
     nb_of_empty_edges = size(start_graph->possible_edges);
@@ -248,6 +259,7 @@ struct mygraph* generate_final_configuration(struct mygraph* start_graph, int nu
 
         //the memory allocated for storing the canoncially labelled next layer
         bitset* next_layer_canonical = malloc(sizeof(bitset)*nb_of_empty_edges);
+        bitset* next_layer_base = malloc(sizeof(bitset)*nb_of_empty_edges);
 
 
         nb_of_empty_edges = 0;
@@ -277,7 +289,7 @@ struct mygraph* generate_final_configuration(struct mygraph* start_graph, int nu
                 new_graph.possible_edges = EMPTY;
 
                 //determine the canonically labeled graph and the set of possible edges
-                determine_canonical_labelling(&new_graph);
+                determine_canonical_labelling(&new_graph,start_edges);
                 
                 //add the amount of possible edge to the total amount of possible new graphs for the next iteration
                 nb_of_empty_edges += size(new_graph.possible_edges);
@@ -286,9 +298,9 @@ struct mygraph* generate_final_configuration(struct mygraph* start_graph, int nu
                 int existing_child = nb_of_new_graphs/2;
                     int begin = 0;
                     int end = nb_of_new_graphs-1;
-                    while ((begin <= end) && (next_layer_canonical[existing_child] != new_graph.edgelist))
+                    while ((begin <= end) && (next_layer_canonical[existing_child] != new_graph.edgelist || next_layer_base[existing_child] != new_graph.canonical_base))
                     {
-                        if (next_layer_canonical[existing_child] < new_graph.edgelist)
+                        if (next_layer_canonical[existing_child] < new_graph.edgelist || (next_layer_canonical[existing_child] == new_graph.edgelist && next_layer_base[existing_child] < new_graph.canonical_base))
                         {
                             begin = existing_child + 1;
                         }
@@ -300,11 +312,12 @@ struct mygraph* generate_final_configuration(struct mygraph* start_graph, int nu
                     }
                     //we only care about the case where there is no isomorphic copy yet, which is the following
                     if  (existing_child >= nb_of_new_graphs || //if either we have reached the end of the list while searching
-                        next_layer_canonical[existing_child]!= new_graph.edgelist) //or we have found where the graph should be but is not
+                        next_layer_canonical[existing_child]!= new_graph.edgelist || next_layer_base[existing_child] != new_graph.canonical_base) //or we have found where the graph should be but is not
                     {   
                         //next we insert the graph in the correct spot which in the case that 
                         if((nb_of_new_graphs > 0) && //the list is not empty and
-                        (next_layer_canonical[existing_child] < new_graph.edgelist))//the search did not end at the end of the list
+                        ((next_layer_canonical[existing_child] < new_graph.edgelist)|| //the search did not end at the end of the list
+                        (next_layer_canonical[existing_child] == new_graph.edgelist && next_layer_base[existing_child] < new_graph.canonical_base)))
                         { 
                             //is to the right of where the search ended
                             existing_child +=1;
@@ -312,11 +325,12 @@ struct mygraph* generate_final_configuration(struct mygraph* start_graph, int nu
                         //copy all graphs in the ordered list right of the new graph one spot to the right
                         for(int j = nb_of_new_graphs; j > existing_child; j--){
                             next_layer_canonical[j] = next_layer_canonical[j-1];
-                            
+                            next_layer_base[j] = next_layer_base[j-1];
                         }
 
                         //and add the new graph
                         next_layer_canonical[existing_child] = new_graph.edgelist;
+                        next_layer_base[existing_child] = new_graph.canonical_base;
 
                         //seeing as we never change anything to graphs that have already been generated
                         //the list with the non-canonically labeled graphs is not ordered
@@ -340,6 +354,7 @@ struct mygraph* generate_final_configuration(struct mygraph* start_graph, int nu
         //free the list of previous graphs
         free(generated_graphs);
         free(next_layer_canonical);
+        free(next_layer_base);
         //the old graphs are now the new graphs
         generated_graphs = next_layer_original;
         nb_of_old_graphs = nb_of_new_graphs;
@@ -440,7 +455,8 @@ int main(int argc, char **argv)
     
     int number_of_graphs;//initialize a variable to store the number of generated graphs
 
-    int number_to_colour = size(base_graph) -size(red_start_graph); //compute the number of red edges in the end configuration 
+    bitset start_edges = red_start_graph | blue_start_graph;
+    int number_to_colour = size(base_graph) -size(red_start_graph) -size(blue_start_graph); //compute the number of red edges in the end configuration 
     //starting from the number of edges that can be coloured and are not yet coloured
     
     if(red_player_starts){
@@ -495,7 +511,7 @@ int main(int argc, char **argv)
     start_graph.edgelist = start_expanded;
 
     //find the final configurations
-    struct mygraph* configurations = generate_final_configuration(&start_graph,number_to_colour,&number_of_graphs);
+    struct mygraph* configurations = generate_final_configuration(&start_graph,number_to_colour,&number_of_graphs,start_edges);
     //print the number of found configuration so the solver can allocate space
     fprintf(stdout, "%d\n", number_of_graphs);
 

@@ -1,4 +1,3 @@
-
 /**
  * This file implements an algorithm for generating and analysing edge-coloured graphs using the Nauty library.
  * 
@@ -73,6 +72,7 @@ struct thread_data
     bool red_is_playing;//a boolean to store which player is playing
     struct mygraph *children; //the list of generated children
     bitset* children_canonical; //the list of canonical labelling of the children
+    bitset* children_base; //the list of canonical labelling of the base-graph of the children
     int childrennumber; //the number of generated children
     int vertices; //the number of vertices of all graphs
     int fitness_numbers; //the number of fitness values of all graphs
@@ -88,12 +88,15 @@ struct mergesort_thread_data
 {
     struct mygraph *children_1;
     bitset* children_1_canonical;
+    bitset* children_1_base;
     int childrennumber_1;
     struct mygraph *children_2;
     bitset* children_2_canonical;
+    bitset* children_2_base;
     int childrennumber_2;
     struct mygraph *children;
     bitset* children_canonical;
+    bitset* children_base;
     int *childrennumber;
     bool red_is_playing;
     int fitness_numbers;
@@ -105,7 +108,7 @@ struct mergesort_thread_data
  */
 void printGraph(FILE *__restrict__ stream, struct mygraph *g, int vertices)
 {
-    fprintf(stream, "Color 1:\n");
+    fprintf(stream, "Colour 1:\n");
     for (int i = 0; i < vertices; i++)
     {
         for (int j = 0; j < vertices; j++)
@@ -120,7 +123,7 @@ void printGraph(FILE *__restrict__ stream, struct mygraph *g, int vertices)
         }
         fprintf(stream, "\n");
     }
-    fprintf(stream, "Color 2:\n");
+    fprintf(stream, "Colour 2:\n");
     for (int i = 0; i < vertices; i++)
     {
         for (int j = 0; j < vertices; j++)
@@ -318,15 +321,18 @@ int readGraph(const char *graphString, bitset *edgelist)
  * Vertices are connected to all incident edges and edges to the state that they were
  * 
  */
-void generate_expanded_graph(graph *g, int n, int m, int *lab, int*ptn, int vertices, bitset expanded_edgelist){
+void generate_expanded_graph(graph *g, int n, int m, int *lab, int*ptn, int vertices, bitset expanded_edgelist, bitset base_graph){
     EMPTYGRAPH(g, m, n);//
+    int free_pos = vertices;
+    base_pos = vertices+(vertices*(vertices-1)/2)-size(base_graph); //base edges are placed last in the edge class
     int edge = 0; // variable to reduce the amount of times the edge-index is computed
     for(int i=0;  i < vertices; i++){ // for every vertex in the graph
             lab[i] = i; // the label of the vertex in the expanded is the label of the vertex in the original graph
             ptn[i] = 1; // All vertices are in the same colour class
         for(int j = 0; j < i; j++){
-            lab[vertices+edge] = vertices+edge; // the vertex representing an edge has label #vertices+edge label
-            ptn[vertices+edge] = 1; // all edges are in the same colour group
+            int pos = contains(base_graph,edge) ? base_pos++ : free_pos++;
+            lab[pos] = vertices+edge; // the vertex representing an edge has label #vertices+edge label
+            ptn[pos] = 1;
             ADDONEEDGE(g, i, vertices+edge, m); //the vertex representing the vertex incident to the edge 
                                                 //and the vertex representing the edge are connected
             ADDONEEDGE(g, j, vertices+edge, m); // similar for the other incident vertex
@@ -364,6 +370,7 @@ void generate_expanded_graph(graph *g, int n, int m, int *lab, int*ptn, int vert
     ptn[vertices+(vertices*(vertices-1)/2)+3] = 0;
     ptn[vertices+(vertices*(vertices-1)/2)-1] = 0;
     ptn[vertices-1] = 0;
+    if(size(base_graph) > 0 && size(base_graph) < vertices*(vertices-1)/2) ptn[vertices+(vertices*(vertices-1)/2)-size(base_graph)-1] = 0; //close the non-base edge class
 }
 
 
@@ -373,7 +380,7 @@ void generate_expanded_graph(graph *g, int n, int m, int *lab, int*ptn, int vert
  * The function generates the expanded graph with the function generate_expanded_graph
  * and then uses nauty to generate the canonical form
  */
-bitset determine_canonical_labelling(bitset expanded_edgelist, int vertices)
+void determine_canonical_labelling(bitset expanded_edgelist, int vertices, bitset base_graph, bitset* encoded_canonical, bitset* canonical_base)
 {
     int* mapping = malloc(sizeof(int)*vertices); //a variable to hold the new label for each original vertex
     int n = vertices+(vertices*(vertices-1)/2)+4; // the order of the expanded graph is #vertices plus #edges for a complete graph plus four
@@ -391,7 +398,7 @@ bitset determine_canonical_labelling(bitset expanded_edgelist, int vertices)
     statsblk stats;// nauty setup
 
     //generate the expanded graph
-    generate_expanded_graph(g,n,m,lab,ptn,vertices,expanded_edgelist);
+    generate_expanded_graph(g,n,m,lab,ptn,vertices,expanded_edgelist,base_graph);
     
     
     // letting nauty compute the canonical labelling
@@ -403,9 +410,6 @@ bitset determine_canonical_labelling(bitset expanded_edgelist, int vertices)
             mapping[lab[i]] = i;
     }
 
-    //variable containg the bitset of the canonically labeled graph
-    bitset encoded_canonical = EMPTY;
-
     int edge = 0;//for each edge in order (using colexicographical order)
     for (int i = 0; i < vertices; i++){
         for (int j = 0; j < i; j++){
@@ -414,10 +418,13 @@ bitset determine_canonical_labelling(bitset expanded_edgelist, int vertices)
 
             // make the state of the mapped ege the state of the original edge
             if (contains(expanded_edgelist,2*edge)) {
-                add(encoded_canonical,2*mapped_edge);
+                add(*encoded_canonical,2*mapped_edge);
             }
             if(contains(expanded_edgelist,1+2*edge)){
-                add(encoded_canonical,2*mapped_edge+1);
+                add(*encoded_canonical,2*mapped_edge+1);
+            }
+            if(contains(base_graph,edge)){
+                add(*canonical_base,mapped_edge);
             }
             
             edge++;
@@ -429,7 +436,6 @@ bitset determine_canonical_labelling(bitset expanded_edgelist, int vertices)
     free(lab);
     free(ptn);
     free(mapping);
-    return encoded_canonical;
 }
 
 
@@ -448,6 +454,7 @@ void *generate_children(void *restrict parentslist)
     struct mygraph *parents = args->parents; //the parents are extracted from the thread_data
     struct mygraph *children = args->children; // the memory allocated for storing the children
     bitset* children_canonical = args->children_canonical; //the memory allocated for storing the canoncially labelled children
+    bitset* children_base = args->children_base; //the memory allocated for storing the canoncially labelled base-graph of the children
     bitset base_graph = args->base_graph; //the bitset representing the edges that were present at the start of the game (and should not be removed)
     int parentsnumber = args->parentsnumber; //the number of parents in the list
 
@@ -472,7 +479,9 @@ void *generate_children(void *restrict parentslist)
                 removeElement(child,2*edge);
                 add(child,2*edge+1);
                 //finding the canonical labelling
-                bitset encoded_canonical_new = determine_canonical_labelling(child, vertices);
+                bitset encoded_canonical_new = EMPTY;
+                bitset canonical_base = EMPTY;
+                determine_canonical_labelling(child, vertices, base_graph,&encoded_canonical_new, &canonical_base);
 
                 /**
                  * The next section is a binary search
@@ -480,9 +489,9 @@ void *generate_children(void *restrict parentslist)
                     int search_index = args->childrennumber/2;
                     int begin = 0;
                     int end = args->childrennumber-1;
-                    while ((begin <= end) && (children_canonical[search_index] != encoded_canonical_new))
+                    while ((begin <= end) && ((children_canonical[search_index] != encoded_canonical_new)||(children_canonical[search_index] == encoded_canonical_new && children_base[search_index] != canonical_base)))
                     {
-                        if (children_canonical[search_index] < encoded_canonical_new)
+                        if (children_canonical[search_index] < encoded_canonical_new || (children_canonical[search_index] == encoded_canonical_new && children_base[search_index] < canonical_base))
                         {
                             begin = search_index + 1;
                         }
@@ -493,7 +502,7 @@ void *generate_children(void *restrict parentslist)
                         search_index = (begin + end) / 2;
                     }
                     //The search has stopped and we have found a graph with identical canonical form
-                    if  (search_index < args->childrennumber && children_canonical[search_index] == encoded_canonical_new)
+                    if  (search_index < args->childrennumber && children_canonical[search_index] == encoded_canonical_new && children_base[search_index] == canonical_base)
                         {
                             //compare every fitness function
                             for(int fitness_i =0; fitness_i < fitness_numbers; fitness_i++){
@@ -521,7 +530,7 @@ void *generate_children(void *restrict parentslist)
                     else
                     {
                         // if the search ended in the middle of the list we have to position the new graph correctly.
-                        if(args->childrennumber != 0 && children_canonical[search_index] < encoded_canonical_new){
+                        if(args->childrennumber != 0 && (children_canonical[search_index] < encoded_canonical_new || (children_canonical[search_index] == encoded_canonical_new && children_base[search_index] < canonical_base))){
                             search_index +=1;
                         }
 
@@ -529,9 +538,11 @@ void *generate_children(void *restrict parentslist)
                         for(int j = args->childrennumber; j > search_index; j--){
                             children[j] = children[j-1];
                             children_canonical[j] = children_canonical[j-1];
+                            children_base[j] = children_base[j-1];
                         }
                         //adding the new graph in both the canonical list as well as the list with its original form
                         children_canonical[search_index] = encoded_canonical_new;
+                        children_base[search_index] = canonical_base;
                         children[search_index].fitness = malloc(sizeof(int)*fitness_numbers);
                         for(int fitness_i =0; fitness_i < fitness_numbers;fitness_i++){
                         children[search_index].fitness[fitness_i] = parents[i].fitness[fitness_i];
@@ -557,10 +568,14 @@ void *mergesort_children(void *childrenlist){
     struct mergesort_thread_data *args = (struct mergesort_thread_data *)childrenlist;//casting the argument to the correct type
     struct mygraph *children_1 = args->children_1; //the first sorted list of graphs in their original labelling
     bitset* children_1_canonical = args->children_1_canonical; //the first sorted list of graph represnetations in their canonical labelling
+    bitset* children_1_canonical_base = args->children_1_base;
     struct mygraph *children_2 = args->children_2; //the second sorted list of graphs in their original labelling
     bitset* children_2_canonical = args->children_2_canonical; //the second sorted list of graph represnetations in their canonical labelling
+    bitset* children_2_canonical_base = args->children_2_base;
+
     struct mygraph *children = args->children; //the resulting sorted list of graphs in their original labelling
     bitset* children_canonical = args->children_canonical;//the resulting sorted list of graph represnetations in their canonical labelling
+    bitset* children_canonical_base = args->children_base;
     bool red_is_playing = args->red_is_playing;
     int* childrennumber = args->childrennumber; //the number of resulting graphs
 
@@ -575,17 +590,20 @@ void *mergesort_children(void *childrenlist){
     int pointer_1 = 0; //the number of graphs added from the first list
     int pointer_2 = 0;//the number of graphs added from the second list
     while(pointer_1 < childrennumber_1 && pointer_2 < childrennumber_2){
-        if(children_1_canonical[pointer_1] < children_2_canonical[pointer_2]){
+        if(children_1_canonical[pointer_1] < children_2_canonical[pointer_2] || (children_1_canonical[pointer_1] == children_2_canonical[pointer_2] && children_1_canonical_base[pointer_1] < children_2_canonical_base[pointer_2])){
             children[*childrennumber] = children_1[pointer_1];
             children_canonical[*childrennumber]= children_1_canonical[pointer_1];
+            children_canonical_base[*childrennumber]= children_1_canonical_base[pointer_1];
             pointer_1++;
-        }else if(children_1_canonical[pointer_1] > children_2_canonical[pointer_2]){
+        }else if(children_1_canonical[pointer_1] > children_2_canonical[pointer_2] || (children_1_canonical[pointer_1] == children_2_canonical[pointer_2] && children_1_canonical_base[pointer_1] > children_2_canonical_base[pointer_2])){
             children[*childrennumber] = children_2[pointer_2];
             children_canonical[*childrennumber]= children_2_canonical[pointer_2];
+            children_canonical_base[*childrennumber]= children_2_canonical_base[pointer_2];
             pointer_2++;
         }else{
             children[*childrennumber] = children_1[pointer_1];
             children_canonical[*childrennumber]= children_1_canonical[pointer_1];
+            children_canonical_base[*childrennumber]= children_1_canonical_base[pointer_1];
             for(int fitness_i =0; fitness_i <fitness_numbers;fitness_i++){
             if(red_is_playing){
                 if(children_1[pointer_1].fitness[fitness_i] > children_2[pointer_2].fitness[fitness_i]){
@@ -612,12 +630,14 @@ void *mergesort_children(void *childrenlist){
     while(pointer_1 < childrennumber_1){
         children[*childrennumber] = children_1[pointer_1];
         children_canonical[*childrennumber]= children_1_canonical[pointer_1];
+        children_canonical_base[*childrennumber]= children_1_canonical_base[pointer_1];
         pointer_1++;
         (*childrennumber)++;
     }
     while(pointer_2 < childrennumber_2){
         children[*childrennumber] = children_2[pointer_2];
         children_canonical[*childrennumber]= children_2_canonical[pointer_2];
+        children_canonical_base[*childrennumber]= children_2_canonical_base[pointer_2];
         pointer_2++;
         (*childrennumber)++;
     }
@@ -662,6 +682,7 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
     int childrennumber = 0; //setting the number of children generated to 0
     struct mygraph *children = malloc(sizeof(struct mygraph) * parentsnumber * children_per_graph); //allocating a variable for the generated children
     bitset* children_canonical = malloc(sizeof(bitset) * parentsnumber * children_per_graph);
+    bitset* children_base = malloc(sizeof(bitset) * parentsnumber * children_per_graph);
     if (threads == 1) //If this step is run in a single thread
     {
         for (int i = 0; i < parentsnumber; i++)//for each existing parent graph
@@ -680,7 +701,9 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
                     add(child,2*edge+1);
 
                     //finding the canonical labelling
-                    bitset encoded_canonical = determine_canonical_labelling(child, vertices);
+                    bitset encoded_canonical = EMPTY;
+                    bitset canonical_base = EMPTY;
+                    determine_canonical_labelling(child, vertices, base_graph, &encoded_canonical, &canonical_base);
 
                     /**
                      * The next section is a binary search
@@ -688,9 +711,9 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
                     int search_index = childrennumber/2;
                     int begin = 0;
                     int end = childrennumber-1;
-                    while ((begin <= end) && (children_canonical[search_index] != encoded_canonical))
+                    while ((begin <= end) && (children_canonical[search_index] != encoded_canonical || children_base[search_index] != canonical_base))
                     {
-                        if (children_canonical[search_index] < encoded_canonical)
+                        if (children_canonical[search_index] < encoded_canonical || (children_canonical[search_index] == encoded_canonical && children_base[search_index] < canonical_base))
                         {
                             begin = search_index + 1;
                         }
@@ -702,7 +725,7 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
                     }
 
                     //The search has stopped and we have found a graph with identical canonical form
-                    if  (search_index < childrennumber && children_canonical[search_index] == encoded_canonical)
+                    if  (search_index < childrennumber && children_canonical[search_index] == encoded_canonical && children_base[search_index] == canonical_base)
                         {
                             //compare every fitness function
                             for(int fitness_i =0; fitness_i <fitness_numbers;fitness_i++){
@@ -730,7 +753,7 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
                     else
                     {
                         // if the search ended in the middle of the list we have to position the new graph correctly
-                        if(childrennumber != 0 && children_canonical[search_index] < encoded_canonical){
+                        if(childrennumber != 0 && (children_canonical[search_index] < encoded_canonical || (children_canonical[search_index] == encoded_canonical && children_base[search_index] < canonical_base))){
                             search_index +=1;
                         }
 
@@ -738,9 +761,11 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
                         for(int j = childrennumber; j > search_index; j--){
                             children[j] = children[j-1];
                             children_canonical[j] = children_canonical[j-1];
+                            children_base[j] = children_base[j-1];
                         }
                         //adding the new graph in both the canonical list as well as the list with its original form
                         children_canonical[search_index] = encoded_canonical;
+                        children_base[search_index] = canonical_base;
                         children[search_index].fitness = malloc(sizeof(int)*fitness_numbers);
                         for(int fitness_i =0; fitness_i <fitness_numbers;fitness_i++){
                         children[search_index].fitness[fitness_i] = parents[i].fitness[fitness_i];
@@ -774,6 +799,7 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
                 //allocate a worst-case expectation of the space needed to store the non-isomorphic children
                 args[t].children = children + t * parents_per_thread* children_per_graph;
                 args[t].children_canonical = children_canonical + t * parents_per_thread* children_per_graph;
+                args[t].children_base = children_base + t * parents_per_thread* children_per_graph;
             }
             else //every other thread has an equal number of parents
             {
@@ -784,6 +810,7 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
                 //allocate a worst-case expectation of the space needed to store the non-isomorphic children
                 args[t].children = children + t * parents_per_thread*children_per_graph;
                 args[t].children_canonical = children_canonical + t * parents_per_thread*children_per_graph;
+                args[t].children_base = children_base + t * parents_per_thread*children_per_graph;
             }
             //store basic information about the game for each thread
             args[t].red_is_playing = red_is_playing;
@@ -828,18 +855,24 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
             oldargs[t].childrennumber_2 = args[2*t+1].childrennumber;
             oldargs[t].children_1_canonical = malloc(sizeof(bitset) * args[2*t].childrennumber);
             oldargs[t].children_2_canonical = malloc(sizeof(bitset) * args[2*t+1].childrennumber);
+            oldargs[t].children_1_base = malloc(sizeof(bitset) * args[2*t].childrennumber);
+            oldargs[t].children_2_base = malloc(sizeof(bitset) * args[2*t+1].childrennumber);
             for(int i = 0; i < args[2*t].childrennumber; i++){
                 oldargs[t].children_1[i] = args[2*t].children[i];
                 oldargs[t].children_1_canonical[i] = args[2*t].children_canonical[i];
+                oldargs[t].children_1_base[i] = args[2*t].children_base[i];
             }
             for(int i = 0; i < args[2*t+1].childrennumber; i++){
                 oldargs[t].children_2[i] = args[2*t+1].children[i];
                 oldargs[t].children_2_canonical[i] = args[2*t+1].children_canonical[i];
+                oldargs[t].children_2_base[i] = args[2*t+1].children_base[i];
             }
 
             //allocating a worst-case space for the result of the merge
             oldargs[t].children = malloc(sizeof(struct mygraph) * (args[2*t].childrennumber + args[2*t+1].childrennumber));
             oldargs[t].children_canonical = malloc(sizeof(bitset) * (((args[2*t].childrennumber + args[2*t+1].childrennumber) < (parentsnumber * children_per_graph)) ? (args[2*t].childrennumber + args[2*t+1].childrennumber) : (parentsnumber * children_per_graph)));
+            oldargs[t].children_base = malloc(sizeof(bitset) * (((args[2*t].childrennumber + args[2*t+1].childrennumber) < (parentsnumber * children_per_graph)) ? (args[2*t].childrennumber + args[2*t+1].childrennumber) : (parentsnumber * children_per_graph)));
+            
             oldargs[t].childrennumber = malloc(sizeof(int));
             *(oldargs[t].childrennumber) = 0;
             oldargs[t].fitness_numbers = fitness_numbers;
@@ -853,6 +886,8 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
                 //setting the resulting list to the original list as there is no list to merge with
                 oldargs[t].children = malloc(sizeof(struct mygraph) * (args[2*t].childrennumber));
                 oldargs[t].children_canonical = malloc(sizeof(bitset) * (args[2*t].childrennumber));
+                oldargs[t].children_base = malloc(sizeof(bitset) * (args[2*t].childrennumber));
+
                 oldargs[t].childrennumber = malloc(sizeof(int));
                 *(oldargs[t].childrennumber) = args[2*t].childrennumber;
                 oldargs[t].childrennumber_1 = args[2*t].childrennumber;
@@ -860,6 +895,7 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
                 for(int i = 0; i < args[2*t].childrennumber; i++){
                     oldargs[t].children[i] = args[2*t].children[i];
                     oldargs[t].children_canonical[i] = args[2*t].children_canonical[i];
+                    oldargs[t].children_base[i] = args[2*t].children_base[i];
                 }
             }
         }
@@ -885,6 +921,8 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
                 free(oldargs[t].children_2);
                 free(oldargs[t].children_1_canonical);
                 free(oldargs[t].children_2_canonical);
+                free(oldargs[t].children_1_base);
+                free(oldargs[t].children_2_base);
                 }
            }
     
@@ -902,22 +940,29 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
                     newargs[t].children_1 = malloc(*oldargs[2 * t].childrennumber * sizeof(struct mygraph));
                     newargs[t].children_2 = malloc(*oldargs[2 * t + 1].childrennumber * sizeof(struct mygraph));
                     newargs[t].children_1_canonical = malloc(*oldargs[2 * t].childrennumber * sizeof(bitset));
+                    newargs[t].children_1_base = malloc(*oldargs[2 * t].childrennumber * sizeof(bitset));
                     newargs[t].children_2_canonical = malloc(*oldargs[2 * t + 1].childrennumber * sizeof(bitset));
+                    newargs[t].children_2_base = malloc(*oldargs[2 * t + 1].childrennumber * sizeof(bitset));
                     for(int i = 0; i < *oldargs[2 * t].childrennumber; i++){
                         newargs[t].children_1[i] = oldargs[2 * t].children[i];
                         newargs[t].children_1_canonical[i] = oldargs[2 * t].children_canonical[i];
+                        newargs[t].children_1_base[i] = oldargs[2 * t].children_base[i];
                     }
                     free(oldargs[2 * t].children);
                     free(oldargs[2 * t].children_canonical);
+                    free(oldargs[2 * t].children_base);
                     for(int i = 0; i < *oldargs[2 * t + 1].childrennumber; i++){
                         newargs[t].children_2[i] = oldargs[2 * t + 1].children[i];
                         newargs[t].children_2_canonical[i] = oldargs[2 * t + 1].children_canonical[i];
+                        newargs[t].children_2_base[i] = oldargs[2 * t + 1].children_base[i];
                     }
                     free(oldargs[2 * t + 1].children);
                     free(oldargs[2 * t + 1].children_canonical);
-               
+                    free(oldargs[2 * t + 1].children_base);
+
                     newargs[t].children = malloc(sizeof(struct mygraph) * (*oldargs[2 * t].childrennumber + *oldargs[2 * t + 1].childrennumber));
                     newargs[t].children_canonical = malloc(sizeof(bitset) * (*oldargs[2 * t].childrennumber + *oldargs[2 * t + 1].childrennumber));
+                    newargs[t].children_base = malloc(sizeof(bitset) * (*oldargs[2 * t].childrennumber + *oldargs[2 * t + 1].childrennumber));
                     newargs[t].childrennumber = malloc(sizeof(int));
                     *(newargs[t].childrennumber) = 0;
                     newargs[t].childrennumber_1 = *oldargs[2 * t].childrennumber;
@@ -930,15 +975,18 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
                     
                     newargs[t].children = malloc(sizeof(struct mygraph) * (*oldargs[2*t].childrennumber));
                     newargs[t].children_canonical = malloc(sizeof(bitset) * (*oldargs[2*t].childrennumber));
+                    newargs[t].children_base = malloc(sizeof(bitset) * (*oldargs[2*t].childrennumber));
                     newargs[t].childrennumber = malloc(sizeof(int));
                     *(newargs[t].childrennumber) = *oldargs[2*t].childrennumber;
                 
                     for(int i = 0; i < *oldargs[2*t].childrennumber; i++){
                         newargs[t].children[i] = oldargs[2*t].children[i];
                         newargs[t].children_canonical[i] = oldargs[2*t].children_canonical[i];
+                        newargs[t].children_base[i] = oldargs[2*t].children_base[i];
                     }
                     free(oldargs[2 * t].children);
                     free(oldargs[2 * t].children_canonical);
+                    free(oldargs[2 * t].children_base);
                     free(oldargs[2 * t].childrennumber);
                     }
                 }
@@ -956,6 +1004,8 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
                     free(newargs[t].children_2);
                     free(newargs[t].children_1_canonical);
                     free(newargs[t].children_2_canonical);
+                    free(newargs[t].children_1_base);
+                    free(newargs[t].children_2_base);
                 }
             }
             free(thread);
@@ -969,6 +1019,7 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
        
         //we can free all other datatypes
         free(oldargs[0].children_canonical);
+        free(oldargs[0].children_base);
         free(oldargs[0].childrennumber);
         free(oldargs);
         free(args);
@@ -977,6 +1028,7 @@ struct mygraph find_best_game(struct mygraph *parents, int parentsnumber, bool r
     }
     //free the list of canonical labellings
     free(children_canonical);
+    free(children_base);
 
     //print layer sizes and winning percentage for debugging purposes
     fprintf(stderr, "childrennumber: %d\n", childrennumber);
@@ -1118,7 +1170,11 @@ int main(int argc, char **argv)
     //the first number supplied should be an overestimation of the number of graphs that will follow
     char *graphString = NULL;
     size_t size;
-    getline(&graphString, &size, stdin);
+    int error = getline(&graphString, &size, stdin);
+    if(error == -1){
+        fprintf(stderr,"error reading first line of stdin\n");
+        exit(-1);
+    }
     long graphnumber_overestimation = strtol(graphString,NULL,10);
 
     //space is allocated according to this provided number.
@@ -1171,7 +1227,10 @@ int main(int argc, char **argv)
                 }
             }
             //canonically label the graphs to detect isomorphic copies
-            temp_encoded_canonical = determine_canonical_labelling(temp_encoded_canonical, vertices);
+            bitset temp_input = temp_encoded_canonical;
+            temp_encoded_canonical = EMPTY;
+            bitset temp_canonical_base = EMPTY;
+            determine_canonical_labelling(temp_input, vertices, EMPTY, &temp_encoded_canonical, &temp_canonical_base);
             
 
             //search for the graph in the list with distinct graphs
@@ -1230,10 +1289,7 @@ int main(int argc, char **argv)
             }
         }
     }
-
-    //then we initialize a variable to store how many edges blue would have coloured if he was the last player to choose edges
-    int leftover_edges =  0;
-    //initializing a variable to track which player made the last move
+    //initialising a variable to track which player made the last move
     bool last_player_is_red = first_player;
     if(first_player){
         //the edges that were actually used in the game are the edges that could have been used (counted in the variable edges)
@@ -1245,8 +1301,6 @@ int main(int argc, char **argv)
         if((edges-size(base_graph_grandparent)-size(second_base_graph_grandparent)-1)%(2+bias)!=0){
 
             last_player_is_red = false;
-            
-            leftover_edges = (edges-size(base_graph_grandparent)-size(second_base_graph_grandparent)-1)%(2+bias);
 
         }
     }else{
@@ -1260,11 +1314,7 @@ int main(int argc, char **argv)
             
         
         }
-        else{
-
-
-            leftover_edges = (edges-size(base_graph_grandparent)-size(second_base_graph_grandparent))%(2+bias);
-        }
+    
     }
     fprintf(stderr,"last player was player: %s\n",(last_player_is_red?"one":"two"));
 
@@ -1277,7 +1327,7 @@ int main(int argc, char **argv)
     }
     fprintf(stderr, "\n");
 
-    //call the function on the initialized game
+    //call the function on the initialised game
     struct mygraph winner = find_best_game( parents, distinct_graphs, last_player_is_red, threads, SINGLE_THREAD_LIMIT, vertices, combined_base_graph,3);
     
     //print all information about the winning graph
