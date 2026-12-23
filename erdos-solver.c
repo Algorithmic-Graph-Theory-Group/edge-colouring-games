@@ -324,7 +324,7 @@ int readGraph(const char *graphString, bitset *edgelist)
 void generate_expanded_graph(graph *g, int n, int m, int *lab, int*ptn, int vertices, bitset expanded_edgelist, bitset base_graph){
     EMPTYGRAPH(g, m, n);//
     int free_pos = vertices;
-    base_pos = vertices+(vertices*(vertices-1)/2)-size(base_graph); //base edges are placed last in the edge class
+    int base_pos = vertices+(vertices*(vertices-1)/2)-size(base_graph); //base edges are placed last in the edge class
     int edge = 0; // variable to reduce the amount of times the edge-index is computed
     for(int i=0;  i < vertices; i++){ // for every vertex in the graph
             lab[i] = i; // the label of the vertex in the expanded is the label of the vertex in the original graph
